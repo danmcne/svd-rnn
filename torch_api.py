@@ -2,7 +2,7 @@
 
 NOTE ON TESTING: this module mirrors the math in ``_core`` and the JAX backend,
 both of which are unit-tested, but it was NOT executed in the authoring
-environment (no torch there). Run ``python -m spectral_svd.torch_api`` (or the
+environment (no torch there). Run ``python -m svd_rnn.torch_api`` (or the
 test below) to verify in yours; it is a small, conservative implementation
 using only stable torch APIs (``torch.linalg.matrix_exp``).
 

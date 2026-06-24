@@ -1,4 +1,4 @@
-# spectral_svd
+# SVD-RNN
 
 Learning in **SVD coordinates**. Represent a linear map as
 
@@ -8,14 +8,33 @@ W = U · diag(σ) · Vᵀ        (U, V orthogonal;  σ = singular values)
 
 and learn it through that structure instead of as a flat block of weights:
 keep `U, V` orthogonal, control `σ` for stability, and adapt to new tasks by
-**retuning `σ` alone**. The package gives you this as a matrix, as a
-single-layer recurrent network, and as a parameter-efficient adapter, across
-three backends.
+**retuning `σ` alone**. The package gives you this as a matrix (`SpectralMatrix`
+/ `SpectralLinear`), as a single-layer recurrent network (`SVDRNN`), and as a
+parameter-efficient adapter, across three backends.
 
-This is a small, self-contained implementation of the ideas validated in an
-accompanying study (a rework of D. McNeill's thesis on SVD-based RNN training).
-The three capabilities below are the ones that survived testing against real
-baselines; see **Validation** at the bottom.
+The package name is `svd_rnn` — the recurrent network is the validated flagship —
+but the spectral matrix and the σ-only adapter are general and not
+recurrent-specific.
+
+---
+
+## Background
+
+The spectral parameterization, the singular-value stability budget, and the
+"reuse the basis, retune the gains" adapter originate in D. McNeill's doctoral
+work — a preliminary version drove a simulated car controller at the IEEE
+Intelligent Vehicles Symposium 2018, with the full treatment in the 2021 thesis.
+This package keeps the parts that held up under controlled re-testing (below) and
+drops the part that did not — the whole-matrix evolutionary "crossover", which
+fails for a clear dimensional reason (see *Mechanism × dimensionality*).
+
+Worth knowing: the direction/magnitude split at the heart of the σ-adapter —
+singular **vectors** as reusable directions, singular **values** as tunable gains
+— was independently rediscovered at scale in 2024 by the LLM fine-tuning
+community (DoRA decomposes weights into magnitude and direction; PiSSA adapts the
+principal singular components). Those methods do not carry a stability
+certificate; the explicit operator-norm bound here is the feature this
+implementation retains that they do not. See **References**.
 
 ---
 
@@ -29,9 +48,9 @@ pip install "jax[cpu]"       # optional: differentiable backend (gradient traini
 pip install torch            # optional: nn.Module backend
 ```
 
-Or just copy the `spectral_svd/` folder into your project — there is no build
-step. The JAX and Torch backends are imported lazily, so neither is required to
-use the core.
+Or just copy the `svd_rnn/` folder into your project — there is no build step.
+The JAX and Torch backends are imported lazily, so neither is required to use the
+core.
 
 ---
 
@@ -41,7 +60,7 @@ use the core.
 
 ```python
 import numpy as np
-from spectral_svd import SpectralMatrix, SVDRNN
+from svd_rnn import SpectralMatrix, SVDRNN
 
 W = SpectralMatrix(8, sigma_mode="bounded", sigma_max=1.0)   # ||W||₂ ≤ 1
 M = W.matrix()                       # dense 8×8 matrix
@@ -60,7 +79,7 @@ net.set_trainable_vector(vec)
 **JAX — differentiable training**
 
 ```python
-from spectral_svd import jax_api as J
+from svd_rnn import jax_api as J
 params = J.svd_rnn_init(key, n_in, n_hidden, n_out)
 logits = J.svd_rnn_apply(params, X, sigma_max=1.1)           # near-orthogonal
 mask   = J.freeze_mask(params, train_sigma_only=True)        # σ-only fine-tuning
@@ -69,7 +88,7 @@ mask   = J.freeze_mask(params, train_sigma_only=True)        # σ-only fine-tuni
 **PyTorch — drop-in layers**
 
 ```python
-from spectral_svd.torch_api import SpectralLinear, SVDRNN
+from svd_rnn.torch_api import SpectralLinear, SVDRNN
 layer = SpectralLinear(256, sigma_max=1.0)        # a well-conditioned nn.Linear
 rnn   = SVDRNN(n_in, n_hidden, n_out)
 rnn.freeze_basis()                                # train σ only
@@ -103,7 +122,7 @@ is superseded (see below). It is a good fit when several of these hold:
 
 ## Tradeoffs (sometimes the simple model wins)
 
-| axis | spectral SVD method | note |
+| axis | SVD-RNN method | note |
 |---|---|---|
 | model size | tiny (single layer, ~n² params, CPU-only) | simplest to deploy; no custom kernels |
 | training time | poor at scale (sequential recurrence + an expensive orthogonal map), fine when sequences/models are small | the inner nonlinearity blocks the parallel scan that modern SSMs exploit |
@@ -129,7 +148,11 @@ full-matrix recurrence.
 
 The one component that is architecture-independent and worth carrying forward
 regardless is **"frozen basis + tiny tunable spectrum"** adaptation — it does not
-care whether the basis came from an SVD, an SSM, or classical system ID.
+care whether the basis came from an SVD, an SSM, or classical system ID. The 2024
+PEFT methods (DoRA, PiSSA) adopt the same direction/magnitude split for frozen
+transformers; what they omit, and this keeps, is the explicit spectral-norm
+budget — so the open opportunity is a σ-style adapter that is *also* a stability
+certificate.
 
 ---
 
@@ -171,24 +194,33 @@ Tested at small scale (single CPU, JAX) against real baselines:
   transferred basis works **only because the basis transferred** (vs ≈0 on a
   random basis) and beats full cold training at ~86× fewer parameters.
 - **Mechanism × dimensionality** — gradient-free search (DE / CMA-ES) is viable
-  on the low-dim `σ` but collapses on the high-dim basis; use gradients (or
+  on the low-dim `σ` but collapses on the high-dim basis (this is why the
+  original whole-matrix evolutionary crossover fails): use gradients (or
   transfer) for `U, V`, and DE/CMA on `σ` only in the gradient-free regime.
 
 ## References (background; not affiliated)
 
-- Householder / scoRNN: Helfrich, Willmott, Ye, *Orthogonal RNNs with Scaled
-  Cayley Transform*, 2018.
-- expRNN: Lezcano-Casado, Martínez-Rubio, *Cheap Orthogonal Constraints*, 2019.
-- LoRA: Hu et al., *Low-Rank Adaptation of LLMs*, 2021.
-- S4: Gu, Goel, Ré, *Efficiently Modeling Long Sequences with Structured State
-  Spaces*, 2021.
-- LRU: Orvieto et al., *Resurrecting Recurrent Neural Networks for Long
-  Sequences*, 2023.
-- Mamba: Gu, Dao, *Selective State Spaces*, 2023.
+Provenance of the method:
+
+This is a development of the ideas in:
+- McNeill, *Training RNN simulated vehicle controllers using the SVD and
+  evolutionary algorithms*, IEEE Intelligent Vehicles Symposium (IV), 2018.
+
+Orthogonal/spectral recurrence:
+- Helfrich, Willmott, Ye, *Orthogonal RNNs with Scaled Cayley Transform* (scoRNN), 2018.
+- Lezcano-Casado, Martínez-Rubio, *Cheap Orthogonal Constraints* (expRNN), 2019.
+- Gu, Goel, Ré, *Structured State Spaces* (S4), 2021.
+- Orvieto et al., *Resurrecting Recurrent Neural Networks* (LRU), 2023.
+- Gu, Dao, *Mamba: Selective State Spaces*, 2023.
+
+Low-rank / spectral adaptation (the σ-adapter's modern relatives):
+- Hu et al., *LoRA: Low-Rank Adaptation of LLMs*, 2021.
+- Liu et al., *DoRA: Weight-Decomposed Low-Rank Adaptation*, 2024 — magnitude/direction split.
+- Meng et al., *PiSSA: Principal Singular Values and Singular Vectors Adaptation*, 2024.
 
 ## Status & license
 
 Research implementation; small-scale validation. The PyTorch backend mirrors the
 tested NumPy/JAX math but was not executed in the authoring environment — run
-`python -m spectral_svd.torch_api` to self-test it. Add a license of your choice
+`python -m svd_rnn.torch_api` to self-test it. Add a license of your choice
 before publishing (MIT recommended for this kind of utility).

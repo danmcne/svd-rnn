@@ -1,14 +1,14 @@
-"""spectral_svd -- learning in SVD coordinates.
+"""svd_rnn -- learning in SVD coordinates.
 
 Represent a linear map as W = U diag(sigma) V^T and learn it through that
 spectral structure: keep U, V orthogonal, control sigma for stability, and
 adapt to new tasks by retuning sigma alone.
 
 Backends (import what you have):
-  spectral_svd.numpy_api / numpy_rnn  -- dependency-light; inference, control,
+  svd_rnn.numpy_api / numpy_rnn  -- dependency-light; inference, control,
                                          and gradient-free (DE / CMA-ES) training
-  spectral_svd.jax_api                -- differentiable layers for JAX training
-  spectral_svd.torch_api              -- nn.Module layers for PyTorch
+  svd_rnn.jax_api                -- differentiable layers for JAX training
+  svd_rnn.torch_api              -- nn.Module layers for PyTorch
 
 The NumPy core is always importable. The JAX/Torch backends are imported lazily
 so the package has no hard dependency on either.
